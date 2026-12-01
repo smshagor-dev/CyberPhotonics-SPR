@@ -5,8 +5,11 @@ def samples(basis, coefficients):
     et, ez = basis.interpolate(np.asarray(coefficients))
     return np.concatenate((np.asarray(et), np.asarray(ez)[None, ...]), axis=0)
 
-def localization(basis, coefficients, core_radius=0.4, channel_x=0.85,
-                 channel_y=0., channel_radius=0.32, gold_thickness=0.05):
+def localization(basis, coefficients, *, core_radius, channel_x,
+                 channel_y, channel_radius, gold_thickness):
+    geometry = np.asarray([core_radius, channel_x, channel_y, channel_radius, gold_thickness], dtype=float)
+    if not np.all(np.isfinite(geometry)) or min(core_radius, channel_radius, gold_thickness) <= 0:
+        raise ValueError("invalid explicit native geometry")
     field = samples(basis, coefficients)
     x, y = basis.global_coordinates()
     weights = basis.dx
