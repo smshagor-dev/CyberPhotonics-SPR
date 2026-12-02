@@ -44,16 +44,25 @@ def preflight_grid(
 
 
 def matched_vector_overlaps(reference: Any, candidate: Any) -> list[dict[str, float | int]]:
-    """Actual E/H Poynting modal overlap; diagnostic assignment only."""
+    """Same-mesh physical L2 E/H assignment; Poynting overlap retained separately."""
+    from sprpcf.simulation.physical_field_quadrature import physical_overlap
     if len(reference) != len(candidate) or not len(reference):
         raise ValueError("two equal nonempty sets of vector eigenmodes required")
     matrix = np.empty((len(reference), len(candidate)), dtype=float)
+    electric = np.empty_like(matrix)
+    magnetic = np.empty_like(matrix)
+    poynting = np.empty_like(matrix)
     for i, mode_i in enumerate(reference):
         for j, mode_j in enumerate(candidate):
             val = complex(mode_i.calculate_overlap(mode_j))
             if not (math.isfinite(val.real) and math.isfinite(val.imag)):
                 raise ValueError("complex vector-field overlap is nonfinite")
-            matrix[i, j] = abs(val)
+            poynting[i, j] = abs(val)
+            electric[i, j] = physical_overlap(mode_i.basis, mode_i.E, mode_j.E)
+            magnetic[i, j] = physical_overlap(mode_i.basis, mode_i.H, mode_j.H)
+            matrix[i, j] = (electric[i, j] + magnetic[i, j]) / 2
+    if not np.isfinite(matrix).all() or np.any(matrix > 1 + 1e-10):
+        raise ValueError("invalid normalized physical overlap")
     a, b = linear_sum_assignment(-matrix)
     matches = []
     for i, j in zip(a, b):
@@ -65,7 +74,10 @@ def matched_vector_overlaps(reference: Any, candidate: Any) -> list[dict[str, fl
         matches.append({
             "previous_mode_index": int(i),
             "current_mode_index": int(j),
-            "vector_eh_poynting_overlap_abs": selected,
+            "vector_eh_poynting_overlap_abs": float(poynting[i, j]),
+            "physical_e_l2_overlap": float(electric[i, j]),
+            "physical_h_l2_overlap": float(magnetic[i, j]),
+            "physical_eh_mean_l2_overlap": selected,
             "unselected_overlap_abs": row_rival,
             "reverse_competing_overlap_abs": col_rival,
             "forward_overlap_margin": selected - row_rival,
@@ -120,7 +132,7 @@ def run_vector_grid(
         "num_modes_requested": num_modes,
         "gold_mesh_resolution_um": gold_mesh_resolution_um,
         "full_vector_maxwell_solver": "femwell.maxwell.waveguide.compute_modes",
-        "mode_matching": "same_mesh_vector_EH_Poynting_overlap_diagnostic_only",
+        "mode_matching": "same_mesh_physical_EH_L2_overlap_diagnostic_only",
         "sensor_geometry_peer_reviewed_and_frozen": False,
         "Au_material_measured_data_provenance_verified": gold_source == "johnson_christy_1972",
         "Au_material_reference_only_not_sensor_film_measurement": True,
@@ -175,7 +187,7 @@ def run_vector_grid(
         freeze = out / "experiment_protocol.json"
         freeze.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
-        from sprpcf.simulation.physical_field_quadrature import localization, physical_overlap
+        from sprpcf.simulation.physical_field_quadrature import localization
         physical_rows = []
         rows: list[dict[str, Any]] = []
         overlaps: list[dict[str, Any]] = []
