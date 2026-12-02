@@ -175,6 +175,8 @@ def run_vector_grid(
         freeze = out / "experiment_protocol.json"
         freeze.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
+        from sprpcf.simulation.physical_field_quadrature import localization, physical_overlap
+        physical_rows = []
         rows: list[dict[str, Any]] = []
         overlaps: list[dict[str, Any]] = []
         sampled_modes: dict[tuple[int, int], Any] = {}
@@ -218,6 +220,12 @@ def run_vector_grid(
                         raise ValueError("nonfinite eigenvalue/vector field")
                     fields[f"mode_{mode_index}_E"] = e_field
                     fields[f"mode_{mode_index}_H"] = h_field
+                    for field_name, coefficients in (("E", e_field), ("H", h_field)):
+                        physical_rows.append({"ri_index": ri_index, "wavelength_index": wavelength_index,
+                            "mode_index": mode_index, "field": field_name,
+                            **localization(mode.basis, coefficients, core_radius=topology.pitch_um/2,
+                                channel_x=topology.channel_x_um, channel_y=topology.channel_y_um,
+                                channel_radius=topology.channel_radius_um, gold_thickness=topology.gold_thickness_um)})
                     rows.append({
                         "ri_index": ri_index, "wavelength_index": wavelength_index,
                         "analyte_ri": analyte_ri, "wavelength_um": wavelength_um,
@@ -250,6 +258,9 @@ def run_vector_grid(
                 overlaps.extend({"varying": "analyte_ri", "wavelength_index": wi, "previous_ri_index": ri_index-1,
                                  "current_ri_index": ri_index, **pair} for pair in pairs)
 
+        physical_path = out / "physical_l2_localization.json"
+        physical_path.write_text(json.dumps(physical_rows, indent=2), encoding="utf-8")
+        report["artifacts_sha256"][physical_path.name] = _sha256(physical_path)
         records_path = out / "raw_eigenmode_grid.csv"
         with records_path.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
