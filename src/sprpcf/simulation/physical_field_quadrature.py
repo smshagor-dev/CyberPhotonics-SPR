@@ -28,6 +28,6 @@ def physical_overlap(basis, a, b):
     w = basis.dx
     aa = np.sum(abs(a)**2*w)
     bb = np.sum(abs(b)**2*w)
-    if not np.isfinite(aa*bb) or min(aa,bb)<=0:
+    if not np.all(np.isfinite([aa, bb])) or min(aa,bb)<=0:
         raise ValueError("invalid physical field norm")
-    return float(abs(np.sum(a.conj()*b*w))/np.sqrt(aa*bb))
+    return float(abs(np.sum((a/np.sqrt(aa)).conj()*(b/np.sqrt(bb))*w)))
