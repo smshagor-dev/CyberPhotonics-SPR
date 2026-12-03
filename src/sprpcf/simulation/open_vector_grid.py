@@ -232,12 +232,6 @@ def run_vector_grid(
                         raise ValueError("nonfinite eigenvalue/vector field")
                     fields[f"mode_{mode_index}_E"] = e_field
                     fields[f"mode_{mode_index}_H"] = h_field
-                    for field_name, coefficients in (("E", e_field), ("H", h_field)):
-                        physical_rows.append({"ri_index": ri_index, "wavelength_index": wavelength_index,
-                            "mode_index": mode_index, "field": field_name,
-                            **localization(mode.basis, coefficients, core_radius=topology.pitch_um/2,
-                                channel_x=topology.channel_x_um, channel_y=topology.channel_y_um,
-                                channel_radius=topology.channel_radius_um, gold_thickness=topology.gold_thickness_um)})
                     rows.append({
                         "ri_index": ri_index, "wavelength_index": wavelength_index,
                         "analyte_ri": analyte_ri, "wavelength_um": wavelength_um,
@@ -258,6 +252,17 @@ def run_vector_grid(
                 field_path = out / f"raw_vector_eh_ri{ri_index}_wl{wavelength_index}.npz"
                 np.savez_compressed(field_path, **fields)
                 report["artifacts_sha256"][field_path.name] = _sha256(field_path)
+
+                # Preserve native fields before optional physical diagnostics.
+                for mode_index, mode in enumerate(modes):
+                    e_field = fields[f"mode_{mode_index}_E"]
+                    h_field = fields[f"mode_{mode_index}_H"]
+                    for field_name, coefficients in (("E", e_field), ("H", h_field)):
+                        physical_rows.append({"ri_index": ri_index, "wavelength_index": wavelength_index,
+                            "mode_index": mode_index, "field": field_name,
+                            **localization(mode.basis, coefficients, core_radius=topology.pitch_um/2,
+                                channel_x=topology.channel_x_um, channel_y=topology.channel_y_um,
+                                channel_radius=topology.channel_radius_um, gold_thickness=topology.gold_thickness_um)})
 
         for ri_index in range(len(analyte_ris)):
             for wi in range(1, len(wavelengths_um)):
