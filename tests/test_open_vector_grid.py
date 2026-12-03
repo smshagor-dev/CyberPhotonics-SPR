@@ -4,6 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import numpy as np
+
 import pytest
 
 from sprpcf.simulation.open_vector_grid import matched_vector_overlaps, preflight_grid, run_vector_grid
@@ -23,11 +25,30 @@ def test_grid_preflight_rejects_duplicated_or_invalid_optical_inputs() -> None:
         preflight_grid((0.75, 0.8), (0.9, 1.36), 2)
 
 
-def test_vector_eh_overlap_matcher_handles_mode_swap() -> None:
+def _physical_fixture(monkeypatch, matrix):
+    # Synthetic quadrature samples, not electromagnetic evidence.
+    from sprpcf.simulation import physical_field_quadrature as q
     a, b = [MagicMock(), MagicMock()], [MagicMock(), MagicMock()]
-    # Reference A0 has its strongest overlap with candidate B1.
-    a[0].calculate_overlap.side_effect = [0.10 + 0j, 0.95 + 0j]
-    a[1].calculate_overlap.side_effect = [0.92 + 0j, 0.05 + 0j]
+    for i, mode in enumerate(a):
+        mode.calculate_overlap.side_effect = [complex(v) for v in matrix[i]]
+        mode.E = mode.H = i
+    for j, mode in enumerate(b):
+        mode.E = mode.H = j + 2
+    monkeypatch.setattr(q, "physical_overlap", lambda basis, x, y: matrix[x][y-2])
+    return a, b
+
+
+def test_physical_overlap_weighted_complex_samples():
+    from sprpcf.simulation.physical_field_quadrature import physical_overlap
+    basis = MagicMock()
+    basis.dx = np.array([[1., 3.]])
+    basis.interpolate.side_effect = lambda c: (np.array([[[c[0], c[1]]], [[0., 0.]]]), np.zeros((1, 2)))
+    assert physical_overlap(basis, [1, 1], [1, 0]) == pytest.approx(0.5)
+    assert physical_overlap(basis, [1, 1], [1j, 1j]) == pytest.approx(1.0)
+
+
+def test_vector_eh_overlap_matcher_handles_mode_swap(monkeypatch) -> None:
+    a, b = _physical_fixture(monkeypatch, [[0.10, 0.95], [0.92, 0.05]])
     matches = matched_vector_overlaps(a, b)
     assert [(r["previous_mode_index"], r["current_mode_index"]) for r in matches] == [(0, 1), (1, 0)]
     assert matches[0]["vector_eh_poynting_overlap_abs"] == pytest.approx(0.95)
@@ -43,12 +64,8 @@ def test_vector_overlap_rejects_bad_modes() -> None:
         matched_vector_overlaps([mode], [mode])
 
 
-def test_bidirectional_overlap_margin_flags_ambiguous_global_assignment() -> None:
-    a, b = [MagicMock(), MagicMock()], [MagicMock(), MagicMock()]
-    # Global optimum chooses (0,1),(1,0), but candidate 1 has a
-    # stronger competing previous mode 1; the reverse margin is negative.
-    a[0].calculate_overlap.side_effect = [0.70 + 0j, 0.60 + 0j]
-    a[1].calculate_overlap.side_effect = [0.95 + 0j, 0.80 + 0j]
+def test_bidirectional_overlap_margin_flags_ambiguous_global_assignment(monkeypatch) -> None:
+    a, b = _physical_fixture(monkeypatch, [[0.70, 0.60], [0.95, 0.80]])
     matches = matched_vector_overlaps(a, b)
     assert matches[0]["current_mode_index"] == 1
     assert matches[1]["current_mode_index"] == 0
@@ -57,10 +74,8 @@ def test_bidirectional_overlap_margin_flags_ambiguous_global_assignment() -> Non
     assert all(row["mode_identity_physically_verified"] is False for row in matches)
 
 
-def test_bidirectional_overlap_margin_unambiguous_swap() -> None:
-    a, b = [MagicMock(), MagicMock()], [MagicMock(), MagicMock()]
-    a[0].calculate_overlap.side_effect = [0.10 + 0j, 0.95 + 0j]
-    a[1].calculate_overlap.side_effect = [0.92 + 0j, 0.05 + 0j]
+def test_bidirectional_overlap_margin_unambiguous_swap(monkeypatch) -> None:
+    a, b = _physical_fixture(monkeypatch, [[0.10, 0.95], [0.92, 0.05]])
     matches = matched_vector_overlaps(a, b)
     assert all(row["bidirectional_min_overlap_margin"] > 0 for row in matches)
     assert all(not row["assignment_ambiguous_nonpositive_margin"] for row in matches)
