@@ -54,6 +54,18 @@ def matched_vector_overlaps(reference: Any, candidate: Any) -> list[dict[str, fl
     poynting = np.empty_like(matrix)
     for i, mode_i in enumerate(reference):
         for j, mode_j in enumerate(candidate):
+            # Both overlap routines require identical physical quadrature ordering.
+            # Reconstruct each field on its own basis; never reinterpret candidate DOFs.
+            bi, bj = mode_i.basis, mode_j.basis
+            if not (np.array_equal(bi.mesh.p, bj.mesh.p)
+                    and np.array_equal(bi.mesh.t, bj.mesh.t)
+                    and np.array_equal(bi.element_dofs, bj.element_dofs)
+                    and np.array_equal(bi.dx, bj.dx)
+                    and np.array_equal(np.asarray(bi.global_coordinates()),
+                                       np.asarray(bj.global_coordinates()))
+                    and type(bi.elem) is type(bj.elem)
+                    and repr(bi.elem) == repr(bj.elem)):
+                raise ValueError("incompatible native bases for same-mesh overlap")
             val = complex(mode_i.calculate_overlap(mode_j))
             if not (math.isfinite(val.real) and math.isfinite(val.imag)):
                 raise ValueError("complex vector-field overlap is nonfinite")
