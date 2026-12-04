@@ -23,9 +23,18 @@ def localization(basis, coefficients, *, core_radius, channel_x,
              "outer_gold_interface_neighborhood": abs(r-channel_radius-gold_thickness) <= gold_thickness}
     return {key: float(np.sum(density*weights*mask)/total) for key,mask in masks.items()}
 
-def physical_overlap(basis, a, b):
-    a, b = samples(basis,a), samples(basis,b)
-    w = basis.dx
+def physical_overlap(basis, a, b, *, candidate_basis=None):
+    other = basis if candidate_basis is None else candidate_basis
+    w = np.asarray(basis.dx)
+    if not (np.array_equal(w, other.dx)
+            and np.array_equal(np.asarray(basis.global_coordinates()),
+                               np.asarray(other.global_coordinates()))):
+        raise ValueError("incompatible physical quadrature")
+    if not np.all(np.isfinite(w)) or np.any(w < 0):
+        raise ValueError("invalid quadrature weights")
+    a, b = samples(basis, a), samples(other, b)
+    if a.shape != b.shape or a.shape[1:] != w.shape:
+        raise ValueError("incompatible reconstructed field shapes")
     aa = np.sum(abs(a)**2*w)
     bb = np.sum(abs(b)**2*w)
     if not np.all(np.isfinite([aa, bb])) or min(aa,bb)<=0:
