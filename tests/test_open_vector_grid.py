@@ -29,12 +29,20 @@ def _physical_fixture(monkeypatch, matrix):
     # Synthetic quadrature samples, not electromagnetic evidence.
     from sprpcf.simulation import physical_field_quadrature as q
     a, b = [MagicMock(), MagicMock()], [MagicMock(), MagicMock()]
+    basis = MagicMock()
+    basis.mesh.p = np.array([[0., 1., 0.], [0., 0., 1.]])
+    basis.mesh.t = np.array([[0], [1], [2]])
+    basis.element_dofs = np.array([[0], [1], [2]])
+    basis.dx = np.array([[0.5]])
+    basis.global_coordinates.return_value = np.array([[[1/3]], [[1/3]]])
+    for mode in a + b:
+        mode.basis = basis
     for i, mode in enumerate(a):
         mode.calculate_overlap.side_effect = [complex(v) for v in matrix[i]]
         mode.E = mode.H = i
     for j, mode in enumerate(b):
         mode.E = mode.H = j + 2
-    monkeypatch.setattr(q, "physical_overlap", lambda basis, x, y: matrix[x][y-2])
+    monkeypatch.setattr(q, "physical_overlap", lambda basis, x, y, *, candidate_basis: matrix[x][y-2])
     return a, b
 
 
@@ -59,6 +67,11 @@ def test_vector_overlap_rejects_bad_modes() -> None:
     with pytest.raises(ValueError, match="nonempty"):
         matched_vector_overlaps([], [])
     mode = MagicMock()
+    mode.basis.mesh.p = np.array([[0., 1., 0.], [0., 0., 1.]])
+    mode.basis.mesh.t = np.array([[0], [1], [2]])
+    mode.basis.element_dofs = np.array([[0], [1], [2]])
+    mode.basis.dx = np.array([[0.5]])
+    mode.basis.global_coordinates.return_value = np.array([[[1/3]], [[1/3]]])
     mode.calculate_overlap.return_value = complex(float("nan"), 0)
     with pytest.raises(ValueError, match="nonfinite"):
         matched_vector_overlaps([mode], [mode])
