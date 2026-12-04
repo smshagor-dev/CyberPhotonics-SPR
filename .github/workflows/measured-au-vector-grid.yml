@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/measured-au-vector-grid.yml'
       - 'src/sprpcf/simulation/open_vector_grid.py'
+      - 'src/sprpcf/simulation/physical_field_quadrature.py'
       - 'src/sprpcf/simulation/materials_reference.py'
       - 'src/sprpcf/simulation/pcf_femwell_probe.py'
       - 'scripts/probe_femwell_ri_wavelength.py'
@@ -64,9 +65,9 @@ jobs:
               assert r[flag] is False, flag
           expected = {'pcf_frozen_exploratory_grid_mesh.msh','topology.json',
                       'experiment_protocol.json','raw_eigenmode_grid.csv',
-                      'vector_mode_overlap_diagnostics.json'}
+                      'vector_mode_overlap_diagnostics.json','physical_l2_localization.json'}
           expected |= {f'raw_vector_eh_ri{i}_wl{j}.npz' for i in range(3) for j in range(3)}
-          assert set(r['artifacts_sha256']) == expected
+          assert set(r['artifacts_sha256']) == expected, (expected-set(r['artifacts_sha256']), set(r['artifacts_sha256'])-expected)
           for name in expected:
               f = p/name
               assert f.is_file() and not f.is_symlink(), name
