@@ -63,15 +63,14 @@ def matched_vector_overlaps(reference: Any, candidate: Any) -> list[dict[str, fl
                     and np.array_equal(bi.dx, bj.dx)
                     and np.array_equal(np.asarray(bi.global_coordinates()),
                                        np.asarray(bj.global_coordinates()))
-                    and type(bi.elem) is type(bj.elem)
-                    and repr(bi.elem) == repr(bj.elem)):
+                    and type(bi.elem) is type(bj.elem)):
                 raise ValueError("incompatible native bases for same-mesh overlap")
             val = complex(mode_i.calculate_overlap(mode_j))
             if not (math.isfinite(val.real) and math.isfinite(val.imag)):
                 raise ValueError("complex vector-field overlap is nonfinite")
             poynting[i, j] = abs(val)
-            electric[i, j] = physical_overlap(mode_i.basis, mode_i.E, mode_j.E)
-            magnetic[i, j] = physical_overlap(mode_i.basis, mode_i.H, mode_j.H)
+            electric[i, j] = physical_overlap(bi, mode_i.E, mode_j.E, candidate_basis=bj)
+            magnetic[i, j] = physical_overlap(bi, mode_i.H, mode_j.H, candidate_basis=bj)
             matrix[i, j] = (electric[i, j] + magnetic[i, j]) / 2
     if not np.isfinite(matrix).all() or np.any(matrix > 1 + 1e-10):
         raise ValueError("invalid normalized physical overlap")
