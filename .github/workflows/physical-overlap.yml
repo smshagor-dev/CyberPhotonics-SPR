@@ -62,10 +62,10 @@ jobs:
                               if a[k].size != basis.N:
                                   raise ValueError(f"basis mismatch {a[k].size} != {basis.N}")
                               v = reconstruct_vector(basis,a[k])
-                              match = re.fullmatch(r"([EeHh])(?:_?mode)?_?(\d+)", k)
+                              match = re.fullmatch(r"mode_(\d+)_([EH])", k)
                               if match is None:
                                   raise ValueError(f"Unrecognized native field key: {k}")
-                              field_type, mode = match.group(1).upper(), int(match.group(2))
+                              field_type, mode = match.group(2), int(match.group(1))
                               identity = (field_type, mode)
                               if identity in current:
                                   raise ValueError(f"Duplicate field identity: {identity}")
@@ -77,7 +77,7 @@ jobs:
                                   for j,u in current.items():
                                       if k[0]==j[0]:
                                           report["edges"].append(dict(ri=ri,previous=old_wl,current=wl,a=k,b=j,overlap=field_similarity(v,u,w)))
-                          if len(current) != 4 or {k[0] for k in current} != {"E", "H"}:
+                          if set(current) != {(t, m) for t in ("E", "H") for m in (0, 1)}:
                               raise ValueError("Expected two E and two H vectors")
                           previous[ri]=(wl,current)
                   except Exception:
@@ -87,6 +87,7 @@ jobs:
           finally:
               out.write_text(json.dumps(report,indent=2))
           if report["failures"] or len(report["fields"])!=64 or len(report["edges"])!=112:
+              print(json.dumps({"fields": len(report["fields"]), "edges": len(report["edges"]), "failures": report["failures"]}, indent=2))
               raise SystemExit(1)
           PY
       - uses: actions/upload-artifact@v4
