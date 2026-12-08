@@ -33,6 +33,8 @@ jobs:
           unzip -q native.zip -d native
       - name: Reconstruct archived fields and evaluate spatial overlap
         run: |
+          for QUAD_ORDER in 4 6 8; do
+          export QUAD_ORDER
           PYTHONPATH=src python - <<'PY'
           import json, traceback, re
           from pathlib import Path
@@ -41,11 +43,11 @@ jobs:
           from skfem import Basis, ElementTriN1, ElementTriP1
           from skfem.io.meshio import from_meshio
           from sprpcf.simulation.physical_overlap import reconstruct_vector, field_similarity, regional_fraction
-          out = Path("results/physical.json")
+          out = Path("results/physical-" + __import__("os").environ["QUAD_ORDER"] + ".json")
           report = dict(physics_qualified=False, publication_ready=False, comsol_verified=False, fields=[], edges=[], failures=[])
           try:
               mesh = from_meshio(meshio.read("native/pcf_frozen_exploratory_grid_mesh.msh"))
-              basis = Basis(mesh, ElementTriN1()*ElementTriP1(), intorder=6)
+              basis = Basis(mesh, ElementTriN1()*ElementTriP1(), intorder=int(__import__("os").environ["QUAD_ORDER"]))
               w = basis.dx
               x,y = basis.global_coordinates()
               g = json.loads(Path("native/topology.json").read_text())["geometry"]
@@ -89,6 +91,18 @@ jobs:
           if report["failures"] or len(report["fields"])!=64 or len(report["edges"])!=112:
               print(json.dumps({"fields": len(report["fields"]), "edges": len(report["edges"]), "failures": report["failures"]}, indent=2))
               raise SystemExit(1)
+          PY
+          done
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import numpy as np
+          reports = {q: json.loads(Path(f'results/physical-{q}.json').read_text()) for q in (4,6,8)}
+          def values(r):
+              return np.array([e['overlap'] for e in r['edges']] + [f[k] for f in r['fields'] for k in ('core_proxy','interface_proxy')])
+          result = {f'{a}-{b}': float(np.max(np.abs(values(reports[a])-values(reports[b])))) for a,b in ((4,6),(6,8))}
+          Path('results/quadrature-deltas.json').write_text(json.dumps(result,indent=2))
+          print(result)
           PY
       - uses: actions/upload-artifact@v4
         if: always()
