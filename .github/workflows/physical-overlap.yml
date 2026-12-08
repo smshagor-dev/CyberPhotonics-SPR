@@ -1,17 +1,24 @@
 name: Physical quadrature regression
 on:
+  push:
+    branches: [research/quadrature-native-fields]
   pull_request:
     paths:
       - 'src/sprpcf/simulation/physical_overlap.py'
       - 'tests/test_physical_overlap.py'
       - '.github/workflows/physical-overlap.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   quadrature:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install numpy pytest scikit-fem femwell
+      - run: python -m pip install numpy pytest scikit-fem femwell
+      - run: python -m pip freeze
       - run: PYTHONPATH=src python -m pytest -q tests/test_physical_overlap.py
