@@ -10,6 +10,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   quadrature:
     runs-on: ubuntu-latest
@@ -19,6 +20,68 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m pip install numpy pytest scikit-fem femwell
+      - run: python -m pip install numpy scipy meshio pytest scikit-fem femwell
       - run: python -m pip freeze
       - run: PYTHONPATH=src python -m pytest -q tests/test_physical_overlap.py
+      - name: Recover immutable native archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p native results
+          gh api repos/${{ github.repository }}/actions/artifacts/14775991240/zip > native.zip
+          sha256sum native.zip > results/archive.sha256
+          unzip -q native.zip -d native
+      - name: Reconstruct archived fields and evaluate spatial overlap
+        run: |
+          PYTHONPATH=src python - <<'PY'
+          import json, traceback
+          from pathlib import Path
+          import numpy as np
+          import meshio
+          from skfem import Basis, ElementTriN1, ElementTriP1
+          from skfem.io.meshio import from_meshio
+          from sprpcf.simulation.physical_overlap import reconstruct_vector, field_similarity, regional_fraction
+          out = Path("results/physical.json")
+          report = dict(physics_qualified=False, publication_ready=False, comsol_verified=False, fields=[], edges=[], failures=[])
+          try:
+              mesh = from_meshio(meshio.read("native/pcf_frozen_exploratory_grid_mesh.msh"))
+              basis = Basis(mesh, ElementTriN1()*ElementTriP1(), intorder=4)
+              w = basis.dx
+              x,y = basis.global_coordinates()
+              g = json.loads(Path("native/topology.json").read_text())["geometry"]
+              radius = np.hypot(x-g["channel_x_um"], y-g["channel_y_um"])
+              masks = {"core_proxy": np.hypot(x,y)<g["pitch_um"]/4,
+                       "interface_proxy": abs(radius-g["channel_radius_um"])<2*g["gold_thickness_um"]}
+              previous = {}
+              for p in sorted(Path("native").glob("raw_vector_eh_*.npz")):
+                  try:
+                      ri,wl = map(int,p.stem.split("_ri")[1].split("_wl"))
+                      with np.load(p,allow_pickle=False) as a:
+                          current = {}
+                          for k in a.files:
+                              if a[k].size != basis.N:
+                                  raise ValueError(f"basis mismatch {a[k].size} != {basis.N}")
+                              v = reconstruct_vector(basis,a[k])
+                              current[k] = v
+                              report["fields"].append(dict(file=p.name,field=k,**{n:regional_fraction(v,w,m) for n,m in masks.items()}))
+                          if ri in previous:
+                              old_wl,old = previous[ri]
+                              for k,v in old.items():
+                                  for j,u in current.items():
+                                      if k[-1]==j[-1]:
+                                          report["edges"].append(dict(ri=ri,previous=old_wl,current=wl,a=k,b=j,overlap=field_similarity(v,u,w)))
+                          previous[ri]=(wl,current)
+                  except Exception:
+                      report["failures"].append(dict(file=p.name,error=traceback.format_exc()))
+          except Exception:
+              report["failures"].append(dict(error=traceback.format_exc()))
+          finally:
+              out.write_text(json.dumps(report,indent=2))
+          if report["failures"] or len(report["fields"])!=64:
+              raise SystemExit(1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-physical-overlap-14775991240
+          path: results/
