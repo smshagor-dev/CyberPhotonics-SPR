@@ -34,7 +34,7 @@ jobs:
       - name: Reconstruct archived fields and evaluate spatial overlap
         run: |
           PYTHONPATH=src python - <<'PY'
-          import json, traceback
+          import json, traceback, re
           from pathlib import Path
           import numpy as np
           import meshio
@@ -45,7 +45,7 @@ jobs:
           report = dict(physics_qualified=False, publication_ready=False, comsol_verified=False, fields=[], edges=[], failures=[])
           try:
               mesh = from_meshio(meshio.read("native/pcf_frozen_exploratory_grid_mesh.msh"))
-              basis = Basis(mesh, ElementTriN1()*ElementTriP1(), intorder=4)
+              basis = Basis(mesh, ElementTriN1()*ElementTriP1(), intorder=6)
               w = basis.dx
               x,y = basis.global_coordinates()
               g = json.loads(Path("native/topology.json").read_text())["geometry"]
@@ -62,14 +62,23 @@ jobs:
                               if a[k].size != basis.N:
                                   raise ValueError(f"basis mismatch {a[k].size} != {basis.N}")
                               v = reconstruct_vector(basis,a[k])
-                              current[k] = v
+                              match = re.fullmatch(r"([EeHh])(?:_?mode)?_?(\d+)", k)
+                              if match is None:
+                                  raise ValueError(f"Unrecognized native field key: {k}")
+                              field_type, mode = match.group(1).upper(), int(match.group(2))
+                              identity = (field_type, mode)
+                              if identity in current:
+                                  raise ValueError(f"Duplicate field identity: {identity}")
+                              current[identity] = v
                               report["fields"].append(dict(file=p.name,field=k,**{n:regional_fraction(v,w,m) for n,m in masks.items()}))
                           if ri in previous:
                               old_wl,old = previous[ri]
                               for k,v in old.items():
                                   for j,u in current.items():
-                                      if k[-1]==j[-1]:
+                                      if k[0]==j[0]:
                                           report["edges"].append(dict(ri=ri,previous=old_wl,current=wl,a=k,b=j,overlap=field_similarity(v,u,w)))
+                          if len(current) != 4 or {k[0] for k in current} != {"E", "H"}:
+                              raise ValueError("Expected two E and two H vectors")
                           previous[ri]=(wl,current)
                   except Exception:
                       report["failures"].append(dict(file=p.name,error=traceback.format_exc()))
@@ -77,7 +86,7 @@ jobs:
               report["failures"].append(dict(error=traceback.format_exc()))
           finally:
               out.write_text(json.dumps(report,indent=2))
-          if report["failures"] or len(report["fields"])!=64:
+          if report["failures"] or len(report["fields"])!=64 or len(report["edges"])!=112:
               raise SystemExit(1)
           PY
       - uses: actions/upload-artifact@v4
