@@ -56,9 +56,14 @@ jobs:
                        "interface_proxy": abs(radius-g["channel_radius_um"])<2*g["gold_thickness_um"]}
               # Use actual mesh subdomain tags where available; do not infer SPP identity.
               for name, elements in (mesh.subdomains or {}).items():
+                  if name.startswith('gmsh:'):
+                      continue  # mesh metadata, not a physical material
                   region = np.zeros_like(w, dtype=bool)
                   region[np.asarray(elements, dtype=int), :] = True
                   masks["material_" + name] = region
+              material_masks = [m for n,m in masks.items() if n.startswith('material_')]
+              if not material_masks or not np.all(np.sum(material_masks, axis=0) == 1):
+                  raise ValueError('Physical material tags do not partition the mesh')
               previous = {}
               for p in sorted(Path("native").glob("raw_vector_eh_*.npz")):
                   try:
