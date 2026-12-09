@@ -109,7 +109,7 @@ jobs:
           import numpy as np
           reports = {q: json.loads(Path(f'results/physical-{q}.json').read_text()) for q in (4,6,8)}
           def values(r):
-              return np.array([e['overlap'] for e in r['edges']] + [f[k] for f in r['fields'] for k in ('core_proxy','interface_proxy')])
+              return np.array([e['overlap'] for e in r['edges']] + [f[k] for f in r['fields'] for k in sorted(k for k in f if k.endswith('_proxy') or k.startswith('material_'))])
           result = {f'{a}-{b}': float(np.max(np.abs(values(reports[a])-values(reports[b])))) for a,b in ((4,6),(6,8))}
           Path('results/quadrature-deltas.json').write_text(json.dumps(result,indent=2))
           print(result)
@@ -129,6 +129,32 @@ jobs:
                   permutation=[0,1] if direct>swapped else [1,0] if swapped>direct else None,
                   assignment_margin=abs(direct-swapped)/2,
                   physical_identity_verified=False))
+          # RI-direction transport on the same physical quadrature mesh.
+          # Reconstruct independently rather than treating coefficient overlap as field overlap.
+          from skfem import Basis, ElementTriN1, ElementTriP1
+          from skfem.io.meshio import from_meshio
+          import meshio
+          from sprpcf.simulation.physical_overlap import reconstruct_vector, field_similarity
+          basis = Basis(from_meshio(meshio.read("native/pcf_frozen_exploratory_grid_mesh.msh")),
+                        ElementTriN1()*ElementTriP1(), intorder=8)
+          cross_ri = []
+          for wl in sorted({int(p.stem.split("_wl")[1]) for p in Path("native").glob("raw_vector_eh_*.npz")}):
+              files = sorted(p for p in Path("native").glob("raw_vector_eh_*_wl*.npz") if int(p.stem.split("_wl")[1]) == wl)
+              if len(files) != 2:
+                  raise ValueError(f"Expected two RI samples at wavelength index {wl}: {files}")
+              with np.load(files[0], allow_pickle=False) as a, np.load(files[1], allow_pickle=False) as b:
+                  matrices = {}
+                  for t in ("E", "H"):
+                      left = [reconstruct_vector(basis, a[f"mode_{i}_{t}"]) for i in range(2)]
+                      right = [reconstruct_vector(basis, b[f"mode_{i}_{t}"]) for i in range(2)]
+                      matrices[t] = np.array([[field_similarity(v,u,basis.dx) for u in right] for v in left])
+                  scores = (matrices["E"] + matrices["H"])/2
+                  direct, swapped = float(np.trace(scores)), float(scores[0,1]+scores[1,0])
+                  cross_ri.append(dict(wavelength_index=wl, files=[p.name for p in files],
+                      E=matrices["E"].tolist(), H=matrices["H"].tolist(),
+                      permutation=[0,1] if direct>swapped else [1,0] if swapped>direct else None,
+                      assignment_margin=abs(direct-swapped)/2, physical_identity_verified=False))
+          Path("results/cross-ri-overlap.json").write_text(json.dumps(cross_ri,indent=2))
           Path('results/overlap-assignments.json').write_text(json.dumps(assignments,indent=2))
           print(json.dumps(assignments,indent=2))
           PY
