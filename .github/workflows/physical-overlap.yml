@@ -54,6 +54,11 @@ jobs:
               radius = np.hypot(x-g["channel_x_um"], y-g["channel_y_um"])
               masks = {"core_proxy": np.hypot(x,y)<g["pitch_um"]/4,
                        "interface_proxy": abs(radius-g["channel_radius_um"])<2*g["gold_thickness_um"]}
+              # Use actual mesh subdomain tags where available; do not infer SPP identity.
+              for name, elements in (mesh.subdomains or {}).items():
+                  region = np.zeros_like(w, dtype=bool)
+                  region[np.asarray(elements, dtype=int), :] = True
+                  masks["material_" + name] = region
               previous = {}
               for p in sorted(Path("native").glob("raw_vector_eh_*.npz")):
                   try:
