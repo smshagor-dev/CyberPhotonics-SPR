@@ -103,7 +103,7 @@ jobs:
               raise SystemExit(1)
           PY
           done
-          python - <<'PY'
+          PYTHONPATH=src python - <<'PY'
           import json
           from pathlib import Path
           import numpy as np
