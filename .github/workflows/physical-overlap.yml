@@ -103,6 +103,24 @@ jobs:
           result = {f'{a}-{b}': float(np.max(np.abs(values(reports[a])-values(reports[b])))) for a,b in ((4,6),(6,8))}
           Path('results/quadrature-deltas.json').write_text(json.dumps(result,indent=2))
           print(result)
+          # Compare complete E/H overlap matrices without asserting physical identity.
+          r = reports[8]
+          groups = {}
+          for e in r['edges']:
+              key = (e['ri'], e['previous'], e['current'])
+              groups.setdefault(key, {}).setdefault(e['a'][0], np.zeros((2,2)))[e['a'][1],e['b'][1]] = e['overlap']
+          assignments = []
+          for key, matrices in sorted(groups.items()):
+              scores = (matrices['E'] + matrices['H']) / 2
+              direct = float(scores[0,0]+scores[1,1])
+              swapped = float(scores[0,1]+scores[1,0])
+              assignments.append(dict(ri=key[0], previous=key[1], current=key[2],
+                  E=matrices['E'].tolist(), H=matrices['H'].tolist(),
+                  permutation=[0,1] if direct>swapped else [1,0] if swapped>direct else None,
+                  assignment_margin=abs(direct-swapped)/2,
+                  physical_identity_verified=False))
+          Path('results/overlap-assignments.json').write_text(json.dumps(assignments,indent=2))
+          print(json.dumps(assignments,indent=2))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
