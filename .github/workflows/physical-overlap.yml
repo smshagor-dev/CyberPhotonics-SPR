@@ -156,7 +156,9 @@ jobs:
                       assignment_margin=abs(direct-swapped)/2, physical_identity_verified=False))
           Path("results/cross-ri-overlap.json").write_text(json.dumps(cross_ri,indent=2))
           Path('results/overlap-assignments.json').write_text(json.dumps(assignments,indent=2))
-          print(json.dumps(assignments,indent=2))
+          print(json.dumps({'wavelength_assignments': assignments, 'cross_ri_assignments': cross_ri},indent=2))
+          if len(cross_ri) != 8 or any(a['permutation'] is None for a in cross_ri):
+              raise ValueError('Incomplete or ambiguous cross-RI transport; inspect preserved results')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
