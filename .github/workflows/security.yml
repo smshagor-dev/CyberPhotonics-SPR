@@ -33,7 +33,7 @@ jobs:
       - name: Install auditable project environment
         run: |
           pip install -e ".[dev,onnx]"
-          pip install pip-audit
+          pip install pip-audit "filelock>=4.3.0"
       - name: Audit installed Python dependencies
         run: pip-audit --skip-editable --progress-spinner off
 
