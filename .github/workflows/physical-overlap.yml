@@ -1,0 +1,167 @@
+name: Physical quadrature regression
+on:
+  push:
+    branches: [research/quadrature-native-fields]
+  pull_request:
+    paths:
+      - 'src/sprpcf/simulation/physical_overlap.py'
+      - 'tests/test_physical_overlap.py'
+      - '.github/workflows/physical-overlap.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  quadrature:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy scipy meshio pytest scikit-fem femwell
+      - run: python -m pip freeze
+      - run: PYTHONPATH=src python -m pytest -q tests/test_physical_overlap.py
+      - name: Recover immutable native archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p native results
+          gh api repos/${{ github.repository }}/actions/artifacts/14775991240/zip > native.zip
+          sha256sum native.zip > results/archive.sha256
+          unzip -q native.zip -d native
+      - name: Reconstruct archived fields and evaluate spatial overlap
+        run: |
+          for QUAD_ORDER in 4 6 8; do
+          export QUAD_ORDER
+          PYTHONPATH=src python - <<'PY'
+          import json, traceback, re
+          from pathlib import Path
+          import numpy as np
+          import meshio
+          from skfem import Basis, ElementTriN1, ElementTriP1
+          from skfem.io.meshio import from_meshio
+          from sprpcf.simulation.physical_overlap import reconstruct_vector, field_similarity, regional_fraction
+          out = Path("results/physical-" + __import__("os").environ["QUAD_ORDER"] + ".json")
+          report = dict(physics_qualified=False, publication_ready=False, comsol_verified=False, fields=[], edges=[], failures=[])
+          try:
+              mesh = from_meshio(meshio.read("native/pcf_frozen_exploratory_grid_mesh.msh"))
+              basis = Basis(mesh, ElementTriN1()*ElementTriP1(), intorder=int(__import__("os").environ["QUAD_ORDER"]))
+              w = basis.dx
+              x,y = basis.global_coordinates()
+              g = json.loads(Path("native/topology.json").read_text())["geometry"]
+              radius = np.hypot(x-g["channel_x_um"], y-g["channel_y_um"])
+              masks = {"core_proxy": np.hypot(x,y)<g["pitch_um"]/4,
+                       "interface_proxy": abs(radius-g["channel_radius_um"])<2*g["gold_thickness_um"]}
+              # Use actual mesh subdomain tags where available; do not infer SPP identity.
+              for name, elements in (mesh.subdomains or {}).items():
+                  if name.startswith('gmsh:'):
+                      continue  # mesh metadata, not a physical material
+                  region = np.zeros_like(w, dtype=bool)
+                  region[np.asarray(elements, dtype=int), :] = True
+                  masks["material_" + name] = region
+              material_masks = [m for n,m in masks.items() if n.startswith('material_')]
+              if not material_masks or not np.all(np.sum(material_masks, axis=0) == 1):
+                  raise ValueError('Physical material tags do not partition the mesh')
+              previous = {}
+              for p in sorted(Path("native").glob("raw_vector_eh_*.npz")):
+                  try:
+                      ri,wl = map(int,p.stem.split("_ri")[1].split("_wl"))
+                      with np.load(p,allow_pickle=False) as a:
+                          current = {}
+                          for k in a.files:
+                              if a[k].size != basis.N:
+                                  raise ValueError(f"basis mismatch {a[k].size} != {basis.N}")
+                              v = reconstruct_vector(basis,a[k])
+                              match = re.fullmatch(r"mode_(\d+)_([EH])", k)
+                              if match is None:
+                                  raise ValueError(f"Unrecognized native field key: {k}")
+                              field_type, mode = match.group(2), int(match.group(1))
+                              identity = (field_type, mode)
+                              if identity in current:
+                                  raise ValueError(f"Duplicate field identity: {identity}")
+                              current[identity] = v
+                              report["fields"].append(dict(file=p.name,field=k,**{n:regional_fraction(v,w,m) for n,m in masks.items()}))
+                          if ri in previous:
+                              old_wl,old = previous[ri]
+                              for k,v in old.items():
+                                  for j,u in current.items():
+                                      if k[0]==j[0]:
+                                          report["edges"].append(dict(ri=ri,previous=old_wl,current=wl,a=k,b=j,overlap=field_similarity(v,u,w)))
+                          if set(current) != {(t, m) for t in ("E", "H") for m in (0, 1)}:
+                              raise ValueError("Expected two E and two H vectors")
+                          previous[ri]=(wl,current)
+                  except Exception:
+                      report["failures"].append(dict(file=p.name,error=traceback.format_exc()))
+          except Exception:
+              report["failures"].append(dict(error=traceback.format_exc()))
+          finally:
+              out.write_text(json.dumps(report,indent=2))
+          if report["failures"] or len(report["fields"])!=64 or len(report["edges"])!=112:
+              print(json.dumps({"fields": len(report["fields"]), "edges": len(report["edges"]), "failures": report["failures"]}, indent=2))
+              raise SystemExit(1)
+          PY
+          done
+          PYTHONPATH=src python - <<'PY'
+          import json
+          from pathlib import Path
+          import numpy as np
+          reports = {q: json.loads(Path(f'results/physical-{q}.json').read_text()) for q in (4,6,8)}
+          def values(r):
+              return np.array([e['overlap'] for e in r['edges']] + [f[k] for f in r['fields'] for k in sorted(k for k in f if k.endswith('_proxy') or k.startswith('material_'))])
+          result = {f'{a}-{b}': float(np.max(np.abs(values(reports[a])-values(reports[b])))) for a,b in ((4,6),(6,8))}
+          Path('results/quadrature-deltas.json').write_text(json.dumps(result,indent=2))
+          print(result)
+          # Compare complete E/H overlap matrices without asserting physical identity.
+          r = reports[8]
+          groups = {}
+          for e in r['edges']:
+              key = (e['ri'], e['previous'], e['current'])
+              groups.setdefault(key, {}).setdefault(e['a'][0], np.zeros((2,2)))[e['a'][1],e['b'][1]] = e['overlap']
+          assignments = []
+          for key, matrices in sorted(groups.items()):
+              scores = (matrices['E'] + matrices['H']) / 2
+              direct = float(scores[0,0]+scores[1,1])
+              swapped = float(scores[0,1]+scores[1,0])
+              assignments.append(dict(ri=key[0], previous=key[1], current=key[2],
+                  E=matrices['E'].tolist(), H=matrices['H'].tolist(),
+                  permutation=[0,1] if direct>swapped else [1,0] if swapped>direct else None,
+                  assignment_margin=abs(direct-swapped)/2,
+                  physical_identity_verified=False))
+          # RI-direction transport on the same physical quadrature mesh.
+          # Reconstruct independently rather than treating coefficient overlap as field overlap.
+          from skfem import Basis, ElementTriN1, ElementTriP1
+          from skfem.io.meshio import from_meshio
+          import meshio
+          from sprpcf.simulation.physical_overlap import reconstruct_vector, field_similarity
+          basis = Basis(from_meshio(meshio.read("native/pcf_frozen_exploratory_grid_mesh.msh")),
+                        ElementTriN1()*ElementTriP1(), intorder=8)
+          cross_ri = []
+          for wl in sorted({int(p.stem.split("_wl")[1]) for p in Path("native").glob("raw_vector_eh_*.npz")}):
+              files = sorted(p for p in Path("native").glob("raw_vector_eh_*_wl*.npz") if int(p.stem.split("_wl")[1]) == wl)
+              if len(files) != 2:
+                  raise ValueError(f"Expected two RI samples at wavelength index {wl}: {files}")
+              with np.load(files[0], allow_pickle=False) as a, np.load(files[1], allow_pickle=False) as b:
+                  matrices = {}
+                  for t in ("E", "H"):
+                      left = [reconstruct_vector(basis, a[f"mode_{i}_{t}"]) for i in range(2)]
+                      right = [reconstruct_vector(basis, b[f"mode_{i}_{t}"]) for i in range(2)]
+                      matrices[t] = np.array([[field_similarity(v,u,basis.dx) for u in right] for v in left])
+                  scores = (matrices["E"] + matrices["H"])/2
+                  direct, swapped = float(np.trace(scores)), float(scores[0,1]+scores[1,0])
+                  cross_ri.append(dict(wavelength_index=wl, files=[p.name for p in files],
+                      E=matrices["E"].tolist(), H=matrices["H"].tolist(),
+                      permutation=[0,1] if direct>swapped else [1,0] if swapped>direct else None,
+                      assignment_margin=abs(direct-swapped)/2, physical_identity_verified=False))
+          Path("results/cross-ri-overlap.json").write_text(json.dumps(cross_ri,indent=2))
+          Path('results/overlap-assignments.json').write_text(json.dumps(assignments,indent=2))
+          print(json.dumps({'wavelength_assignments': assignments, 'cross_ri_assignments': cross_ri},indent=2))
+          if len(cross_ri) != 8 or any(a['permutation'] is None for a in cross_ri):
+              raise ValueError('Incomplete or ambiguous cross-RI transport; inspect preserved results')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-physical-overlap-14775991240
+          path: results/
