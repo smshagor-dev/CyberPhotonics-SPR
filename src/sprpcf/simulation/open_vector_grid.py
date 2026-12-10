@@ -44,16 +44,36 @@ def preflight_grid(
 
 
 def matched_vector_overlaps(reference: Any, candidate: Any) -> list[dict[str, float | int]]:
-    """Actual E/H Poynting modal overlap; diagnostic assignment only."""
+    """Same-mesh physical L2 E/H assignment; Poynting overlap retained separately."""
+    from sprpcf.simulation.physical_field_quadrature import physical_overlap
     if len(reference) != len(candidate) or not len(reference):
         raise ValueError("two equal nonempty sets of vector eigenmodes required")
     matrix = np.empty((len(reference), len(candidate)), dtype=float)
+    electric = np.empty_like(matrix)
+    magnetic = np.empty_like(matrix)
+    poynting = np.empty_like(matrix)
     for i, mode_i in enumerate(reference):
         for j, mode_j in enumerate(candidate):
+            # Both overlap routines require identical physical quadrature ordering.
+            # Reconstruct each field on its own basis; never reinterpret candidate DOFs.
+            bi, bj = mode_i.basis, mode_j.basis
+            if not (np.array_equal(bi.mesh.p, bj.mesh.p)
+                    and np.array_equal(bi.mesh.t, bj.mesh.t)
+                    and np.array_equal(bi.element_dofs, bj.element_dofs)
+                    and np.array_equal(bi.dx, bj.dx)
+                    and np.array_equal(np.asarray(bi.global_coordinates()),
+                                       np.asarray(bj.global_coordinates()))
+                    and type(bi.elem) is type(bj.elem)):
+                raise ValueError("incompatible native bases for same-mesh overlap")
             val = complex(mode_i.calculate_overlap(mode_j))
             if not (math.isfinite(val.real) and math.isfinite(val.imag)):
                 raise ValueError("complex vector-field overlap is nonfinite")
-            matrix[i, j] = abs(val)
+            poynting[i, j] = abs(val)
+            electric[i, j] = physical_overlap(bi, mode_i.E, mode_j.E, candidate_basis=bj)
+            magnetic[i, j] = physical_overlap(bi, mode_i.H, mode_j.H, candidate_basis=bj)
+            matrix[i, j] = (electric[i, j] + magnetic[i, j]) / 2
+    if not np.isfinite(matrix).all() or np.any(matrix > 1 + 1e-10):
+        raise ValueError("invalid normalized physical overlap")
     a, b = linear_sum_assignment(-matrix)
     matches = []
     for i, j in zip(a, b):
@@ -65,7 +85,10 @@ def matched_vector_overlaps(reference: Any, candidate: Any) -> list[dict[str, fl
         matches.append({
             "previous_mode_index": int(i),
             "current_mode_index": int(j),
-            "vector_eh_poynting_overlap_abs": selected,
+            "vector_eh_poynting_overlap_abs": float(poynting[i, j]),
+            "physical_e_l2_overlap": float(electric[i, j]),
+            "physical_h_l2_overlap": float(magnetic[i, j]),
+            "physical_eh_mean_l2_overlap": selected,
             "unselected_overlap_abs": row_rival,
             "reverse_competing_overlap_abs": col_rival,
             "forward_overlap_margin": selected - row_rival,
@@ -120,7 +143,7 @@ def run_vector_grid(
         "num_modes_requested": num_modes,
         "gold_mesh_resolution_um": gold_mesh_resolution_um,
         "full_vector_maxwell_solver": "femwell.maxwell.waveguide.compute_modes",
-        "mode_matching": "same_mesh_vector_EH_Poynting_overlap_diagnostic_only",
+        "mode_matching": "same_mesh_physical_EH_L2_overlap_diagnostic_only",
         "sensor_geometry_peer_reviewed_and_frozen": False,
         "Au_material_measured_data_provenance_verified": gold_source == "johnson_christy_1972",
         "Au_material_reference_only_not_sensor_film_measurement": True,
@@ -175,6 +198,8 @@ def run_vector_grid(
         freeze = out / "experiment_protocol.json"
         freeze.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
+        from sprpcf.simulation.physical_field_quadrature import localization
+        physical_rows = []
         rows: list[dict[str, Any]] = []
         overlaps: list[dict[str, Any]] = []
         sampled_modes: dict[tuple[int, int], Any] = {}
@@ -239,6 +264,17 @@ def run_vector_grid(
                 np.savez_compressed(field_path, **fields)
                 report["artifacts_sha256"][field_path.name] = _sha256(field_path)
 
+                # Preserve native fields before optional physical diagnostics.
+                for mode_index, mode in enumerate(modes):
+                    e_field = fields[f"mode_{mode_index}_E"]
+                    h_field = fields[f"mode_{mode_index}_H"]
+                    for field_name, coefficients in (("E", e_field), ("H", h_field)):
+                        physical_rows.append({"ri_index": ri_index, "wavelength_index": wavelength_index,
+                            "mode_index": mode_index, "field": field_name,
+                            **localization(mode.basis, coefficients, core_radius=topology.pitch_um/2,
+                                channel_x=topology.channel_x_um, channel_y=topology.channel_y_um,
+                                channel_radius=topology.channel_radius_um, gold_thickness=topology.gold_thickness_um)})
+
         for ri_index in range(len(analyte_ris)):
             for wi in range(1, len(wavelengths_um)):
                 pairs = matched_vector_overlaps(sampled_modes[ri_index, wi-1], sampled_modes[ri_index, wi])
@@ -250,6 +286,9 @@ def run_vector_grid(
                 overlaps.extend({"varying": "analyte_ri", "wavelength_index": wi, "previous_ri_index": ri_index-1,
                                  "current_ri_index": ri_index, **pair} for pair in pairs)
 
+        physical_path = out / "physical_l2_localization.json"
+        physical_path.write_text(json.dumps(physical_rows, indent=2), encoding="utf-8")
+        report["artifacts_sha256"][physical_path.name] = _sha256(physical_path)
         records_path = out / "raw_eigenmode_grid.csv"
         with records_path.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
