@@ -218,6 +218,25 @@ def run_vector_grid(
                         raise ValueError("nonfinite eigenvalue/vector field")
                     fields[f"mode_{mode_index}_E"] = e_field
                     fields[f"mode_{mode_index}_H"] = h_field
+                    # Preserve physical quadrature samples separately from native DOFs.
+                    # Femwell uses a mixed transverse/longitudinal basis.
+                    for label, coeff in (("E", e_field), ("H", h_field)):
+                        transverse, longitudinal = mode.basis.split(coeff)
+                        bt = transverse[1]
+                        bz = longitudinal[1]
+                        if not np.allclose(bt.global_coordinates(), bz.global_coordinates()):
+                            raise ValueError("mixed field quadrature coordinates differ")
+                        xy = np.asarray(bt.global_coordinates())
+                        weights = np.asarray(bt.dx)
+                        vt = np.asarray(bt.interpolate(transverse[0]))
+                        vz = np.asarray(bz.interpolate(longitudinal[0]))
+                        vector = np.concatenate((vt, vz[None, ...]), axis=0)
+                        if vector.shape != (3, *weights.shape):
+                            raise ValueError("unexpected physical vector quadrature shape")
+                        fields[f"mode_{mode_index}_{label}_quadrature"] = vector
+                        fields[f"mode_{mode_index}_{label}_xy_um"] = xy
+                        fields[f"mode_{mode_index}_{label}_weights_um2"] = weights
+
                     rows.append({
                         "ri_index": ri_index, "wavelength_index": wavelength_index,
                         "analyte_ri": analyte_ri, "wavelength_um": wavelength_um,
