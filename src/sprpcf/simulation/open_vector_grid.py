@@ -208,6 +208,7 @@ def run_vector_grid(
                 sampled_modes[ri_index, wavelength_index] = modes
 
                 fields: dict[str, np.ndarray] = {}
+                quadrature: dict[str, np.ndarray] = {}
                 for mode_index, mode in enumerate(modes):
                     neff = complex(mode.n_eff)
                     e_field = np.asarray(mode.E, dtype=np.complex128)
@@ -233,9 +234,9 @@ def run_vector_grid(
                         vector = np.concatenate((vt, vz[None, ...]), axis=0)
                         if vector.shape != (3, *weights.shape):
                             raise ValueError("unexpected physical vector quadrature shape")
-                        fields[f"mode_{mode_index}_{label}_quadrature"] = vector
-                        fields[f"mode_{mode_index}_{label}_xy_um"] = xy
-                        fields[f"mode_{mode_index}_{label}_weights_um2"] = weights
+                        quadrature[f"mode_{mode_index}_{label}_quadrature"] = vector
+                        quadrature[f"mode_{mode_index}_{label}_xy_um"] = xy
+                        quadrature[f"mode_{mode_index}_{label}_weights_um2"] = weights
 
                     rows.append({
                         "ri_index": ri_index, "wavelength_index": wavelength_index,
@@ -257,6 +258,9 @@ def run_vector_grid(
                 field_path = out / f"raw_vector_eh_ri{ri_index}_wl{wavelength_index}.npz"
                 np.savez_compressed(field_path, **fields)
                 report["artifacts_sha256"][field_path.name] = _sha256(field_path)
+                quadrature_path = out / f"physical_quadrature_ri{ri_index}_wl{wavelength_index}.npz"
+                np.savez_compressed(quadrature_path, **quadrature)
+                report["artifacts_sha256"][quadrature_path.name] = _sha256(quadrature_path)
 
         for ri_index in range(len(analyte_ris)):
             for wi in range(1, len(wavelengths_um)):
