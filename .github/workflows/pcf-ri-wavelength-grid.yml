@@ -1,6 +1,9 @@
 name: Experimental PCF RI-wavelength full-vector grid
 
 on:
+  push:
+    branches:
+      - 'research/native-grid-execution'
   pull_request:
     paths:
       - 'src/sprpcf/simulation/open_vector_grid.py'
@@ -32,7 +35,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y libglu1-mesa libgl1
       - name: Install open FEM solver and tests
-        run: python -m pip install "femwell>=0.1,<0.2" "shapely>=2" "meshio>=5.3" "pytest>=7.4"
+        run: python -m pip install "femwell>=0.1,<0.2" "scikit-fem>=10,<12" "shapely>=2" "meshio>=5.3" "pytest>=7.4"
       - name: Unit tests (no physics fixtures qualified)
         env:
           PYTHONPATH: src
